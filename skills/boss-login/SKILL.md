@@ -1,83 +1,35 @@
 ---
 name: boss-login
-description: 用官方 Camoucat（原 Camoufox，Firefox 内核）打开 BOSS直聘 登录页，截扫码登录二维码并在对话里展示、等用户扫码。
+description: 用官方 Camoucat MCP（`camoucat mcp`）打开 BOSS直聘 登录页，切求职/招聘端，截图真实扫码二维码并在对话里展示、等用户扫码。
 ---
 
-# BOSS直聘 扫码登录（官方 Camoucat）
+# BOSS直聘 扫码登录（官方 Camoucat MCP）
 
-环境里已预装官方 `camoucat`（Python venv：`/opt/camoucat-venv/bin/python`，
-浏览器已通过 `camoucat fetch` 下载）。不需要 MCP，直接用 bash 跑 Python。
+环境里已预装官方 MCP：`camoucat mcp`（camoucat@0.5.12 / camoucore），
+并且注册在 opencode 的 MCP 配置里，工具名就是 `session_open`、`navigate`、`snapshot`、`click`、`type`、`screenshot` 等。
+
+**不要写 Python 脚本，不要用 bash 起 camoucat**；全部走 MCP 工具。
 
 ## 步骤
 
-1. 把下面脚本写到 `/tmp/boss_qr.py` 再运行：
+1. `session_open {}` → 返回 `session_id`（默认 headless，humanize 已开）。记住这个 id，后续每个工具都要带。
+2. `navigate {session_id, url: "https://www.zhipin.com/web/user/?ka=header-login"}`
+3. 找登录方式：`snapshot {session_id, find: "APP扫码登录"}`
+   - 招聘端：先 `snapshot {session_id, find: "我要招聘"}` → `click {session_id, ref}`，再点「APP扫码登录」。
+   - 默认 tab 是「验证码登录/注册」，必须点「APP扫码登录」才会出二维码。
+4. `click {session_id, ref: <APP扫码登录 的 ref>}`
+5. 等二维码：
+   - 先 `snapshot {session_id, find: "二维码"}` 确认二维码区域已加载；
+   - 若出现「请重新刷新二维码」：`snapshot {session_id, find: "点击刷新"}` → `click`，或重新 `navigate` 后再走第 3 步。
+   - `screenshot {session_id}` 拿 PNG。官方 MCP 返回的是图片内容，OpenCode 会直接显示；**不要贴 base64**。
+6. 二维码约 1 分钟过期：截图后立刻让用户扫；过期就刷新后重新 `screenshot`。
+7. 用户扫完后：`snapshot {session_id}` 看是否进入「职位管理 / 推荐牛人 / 消息」页面；确认后 `session_close {session_id}`。
 
-```python
-# /tmp/boss_qr.py
-import base64
-from camoucat.sync_api import Camoucat
+## 注意
 
-ROLE = "geek"   # "geek"=求职端（默认「我要找工作」）；"recruiter"=招聘端（先点「我要招聘」）
-
-with Camoucat(headless=True, persistent_context=True,
-              user_data_dir="/workspace/boss-profile",
-              humanize=True, locale="zh-CN", timeout=90_000) as ctx:
-    page = ctx.new_page()
-    page.goto("https://www.zhipin.com/web/user/?ka=header-login",
-              wait_until="domcontentloaded", timeout=60_000)
-    page.wait_for_timeout(2000)
-    if ROLE == "recruiter":
-        page.get_by_text("我要招聘", exact=False).first.click()
-        page.wait_for_timeout(500)
-    # 默认是「验证码登录/注册」tab，必须点「APP扫码登录」才会出二维码
-    page.locator("text=APP扫码登录").first.click()
-    # 等二维码真正加载：img.complete 且 naturalWidth >= 80
-    for _ in range(30):
-        page.wait_for_timeout(1000)
-        ok = page.evaluate("""() => {
-            const e = document.querySelector('.qr-img-box img');
-            return !!(e && e.complete && e.naturalWidth >= 80);
-        }""")
-        if ok:
-            break
-    page.wait_for_timeout(1500)
-    # 用 canvas 读 img 原始像素（排除页面 CSS 条纹占位/过期蒙层）
-    data = page.evaluate("""() => {
-        const el = document.querySelector('.qr-img-box img');
-        if (!el) return null;
-        const c = document.createElement('canvas');
-        c.width = el.naturalWidth; c.height = el.naturalHeight;
-        c.getContext('2d').drawImage(el, 0, 0);
-        return c.toDataURL('image/png');
-    }""")
-    if not data:
-        raise SystemExit("QR image not found")
-    open("/workspace/boss_qr.png", "wb").write(base64.b64decode(data.split(",", 1)[1]))
-    print("saved /workspace/boss_qr.png", len(data))
-```
-
-```bash
-/opt/camoucat-venv/bin/python /tmp/boss_qr.py
-```
-
-2. 在对话里展示二维码：
-
-```bash
-base64 -w0 /workspace/boss_qr.png > /workspace/boss_qr.b64
-```
-
-然后回复里输出 Markdown 图片（OpenCode web 的 CSP 允许 `data:`）：
-
-```
-![BOSS直聘登录二维码](data:image/png;base64,<boss_qr.b64 内容>)
-```
-
-## 注意（踩过的坑）
-
-- 刚切到扫码 tab 后，二维码区域先是**灰紫色竖条纹占位图**；要等 `.qr-img-box img` 的
-  `complete && naturalWidth>=80`，再用 canvas `toDataURL` 取像素，才是能扫的二维码。
-- 页面闲置约 1 分钟会变成「请重新刷新二维码」蒙层 → 截完立刻发到对话里；用户扫不了/过期就重跑脚本生成新码。
-- 招聘端必须先点「我要招聘」再点「APP扫码登录」；扫码用的 BOSS直聘 APP 账号身份要和 tab 一致。
-- `headless=True` 是官方 quickstart 默认；如果要 `headless=False`，需要 Xvfb + `DISPLAY=:99`（镜像里已装 Xvfb）。
-- 登录态放 `/workspace/boss-profile`（别放 /tmp，容器重启会丢）。
-- 出现验证码/风控就停，不自动解；单账号别并发。
+- 一个 session = 一个浏览器 + 一个身份；`session_close` 或客户端断开会关掉浏览器。
+- 官方 MCP 的登录态**只在这个 session 存活期间有效**（没有 profile 回写）；不要承诺跨重启复用登录态。
+- 遇到验证码、风控、异常登录提示就停下来，交给用户，不自动尝试绕过。
+- `screenshot` 在页面含密码框时可能被拒绝（官方防泄密设计）；取二维码页面不涉及密码，正常可用。
+- 招聘端扫码账号身份必须和 tab 一致（求职端扫求职账号，招聘端扫招聘账号）。
+- 页面 URL 之外的跳转会被 `--allowed-domains *.zhipin.com` 拦下；需要别的站点时再联系维护者放宽。
