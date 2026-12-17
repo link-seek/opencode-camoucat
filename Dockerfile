@@ -18,4 +18,3 @@ RUN npm install -g camoucat@0.5.12 \
     && npm cache clean --force && rm -rf /root/.npm
 # 让 npm launcher 复用 Python 已 fetch 的浏览器，避免重复下载
 ENV CAMOUCAT_EXECUTABLE_PATH=/usr/local/bin/camoucat-browser
-COPY skills/ /root/.config/opencode/skills/
