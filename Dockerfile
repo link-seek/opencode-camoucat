@@ -11,10 +11,6 @@ RUN python3 -m venv /opt/camoucat-venv \
     && /opt/camoucat-venv/bin/python -m camoucat fetch
 # 官方 MCP server：npm 包 camoucat（camoucore）里的 `camoucat mcp`
 RUN npm install -g camoucat@0.5.12 \
-    && BIN="$(find /root/.cache/camoucat/browsers -type f -name camoucat-bin | head -1)" \
-    && test -n "$BIN" \
-    && ln -sf "$BIN" /usr/local/bin/camoucat-browser \
     && node --version \
+    && camoucat list \
     && npm cache clean --force && rm -rf /root/.npm
-# 让 npm launcher 复用 Python 已 fetch 的浏览器，避免重复下载
-ENV CAMOUCAT_EXECUTABLE_PATH=/usr/local/bin/camoucat-browser
